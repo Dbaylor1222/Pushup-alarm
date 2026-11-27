@@ -176,14 +176,26 @@ let wakeLock = null;
 async function keepAwake() { try { wakeLock = await navigator.wakeLock?.request('screen'); } catch {} }
 
 // ---------- camera + pose ----------
+// Files are loaded from this site first (uploaded next to index.html), then from the internet as a fallback.
 let landmarker = null;
+const HERE = new URL('.', location.href).href.replace(/\/$/, '');
+const exists = async url => { try { const r = await fetch(url, { method: 'HEAD', cache: 'no-store' }); return r.ok; } catch { return false; } };
+const stepErr = (what, e) => { const err = new Error(`${what} (${e?.message || e})`); err.cause = e; return err; };
 async function loadPose() {
   if (landmarker) return landmarker;
-  const { PoseLandmarker, FilesetResolver } = await import(`${MP_URL}/vision_bundle.mjs`);
-  const fileset = await FilesetResolver.forVisionTasks(`${MP_URL}/wasm`);
-  const opts = d => ({ baseOptions: { modelAssetPath: MODEL, delegate: d }, runningMode: 'VIDEO', numPoses: 1 });
+  const local = await exists(`${HERE}/vision_wasm_internal.wasm`) && await exists(`${HERE}/vision_bundle.js`);
+  let lib;
+  try { lib = await import(local ? `${HERE}/vision_bundle.js` : `${MP_URL}/vision_bundle.mjs`); }
+  catch (e) { throw stepErr(`Couldn't load the pose library from ${local ? 'your site' : 'jsdelivr.net'}`, e); }
+  const { PoseLandmarker, FilesetResolver } = lib;
+  const fileset = await FilesetResolver.forVisionTasks(local ? HERE : `${MP_URL}/wasm`);
+  const localModel = await exists(`${HERE}/pose_landmarker_lite.task`);
+  const opts = d => ({ baseOptions: { modelAssetPath: localModel ? `${HERE}/pose_landmarker_lite.task` : MODEL, delegate: d }, runningMode: 'VIDEO', numPoses: 1 });
   try { landmarker = await PoseLandmarker.createFromOptions(fileset, opts('GPU')); }
-  catch { landmarker = await PoseLandmarker.createFromOptions(fileset, opts('CPU')); }
+  catch {
+    try { landmarker = await PoseLandmarker.createFromOptions(fileset, opts('CPU')); }
+    catch (e) { throw stepErr(`Couldn't load the pose model from ${localModel ? 'your site' : 'storage.googleapis.com'}`, e); }
+  }
   return landmarker;
 }
 
@@ -199,8 +211,10 @@ class Tracker {
   status(t) { this.statusEl.textContent = t; }
   async start() {
     this.status('Starting camera…');
-    this.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }, audio: false });
-    this.video.srcObject = this.stream; await this.video.play();
+    try {
+      this.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }, audio: false });
+      this.video.srcObject = this.stream; await this.video.play();
+    } catch (e) { throw stepErr('Camera blocked. Allow camera access for this site in Safari\'s website settings', e); }
     this.status('Loading model…');
     await loadPose();
     this.status('Looking for you…');
@@ -278,7 +292,7 @@ function calibrate() {
   let sig = null;
   $('c-start').onclick = async () => {
     $('c-start').style.display = 'none'; $('c-back').style.display = 'none';
-    try { await tr.start(); } catch (e) { fail('Camera or model failed to start: ' + e.message + '. Allow camera access for this site in Safari (aA → Website Settings).'); return; }
+    try { await tr.start(); } catch (e) { fail(e.message); return; }
     sound.unlock(); keepAwake();
     // Phase 1: hold the top position
     $('c-msg').textContent = 'Get into the top push-up position, facing the phone. Hold still.';
@@ -400,7 +414,7 @@ function alarm() {
   const startAll = async () => {
     $('ov-start').classList.remove('on');
     sound.unlock(); keepAwake();
-    try { await tr.start(); } catch (e) { fail('Camera or model failed to start: ' + e.message + '. Allow camera access for this site in Safari (aA → Website Settings), then stop the next alarm.'); return; }
+    try { await tr.start(); } catch (e) { fail(e.message + '. Then stop the next alarm to come back here.'); return; }
     lastActivity = Date.now(); started = true;
   };
   $('ov-start-msg').textContent = sess.reps ? `Resuming at ${sess.reps} of ${settings.reps}. Tap to start the camera.` : 'Tap to start the camera.';
