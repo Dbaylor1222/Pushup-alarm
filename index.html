@@ -1,0 +1,438 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#0d0f12">
+<title>Push-up Alarm</title>
+<style>
+  :root {
+    --bg: #0d0f12; --panel: #171a1f; --line: #2a2f37; --text: #f2f4f7; --muted: #8b93a1;
+    --accent: #ffb020; --good: #3ad07a; --bad: #ff5a4f;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 17px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif; }
+  body { padding: env(safe-area-inset-top) 16px env(safe-area-inset-bottom); overflow-x: hidden; }
+  .view { display: none; max-width: 520px; margin: 0 auto; padding: 20px 0 40px; }
+  .view.on { display: block; }
+  h1 { font-size: 28px; margin: 8px 0 4px; letter-spacing: -0.02em; }
+  h2 { font-size: 20px; margin: 20px 0 8px; }
+  p { margin: 8px 0; }
+  .muted { color: var(--muted); }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px; margin: 14px 0; }
+  .btn { display: block; width: 100%; padding: 16px; margin: 10px 0; border: 0; border-radius: 12px;
+    font: 600 17px/1 inherit; font-family: inherit; color: #111; background: var(--accent); text-align: center; text-decoration: none; }
+  .btn.ghost { background: transparent; color: var(--text); border: 1px solid var(--line); }
+  .btn:disabled { opacity: .4; }
+  label { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  label:last-child { border-bottom: 0; }
+  input[type=number] { width: 90px; padding: 10px; font: inherit; color: var(--text); background: var(--bg);
+    border: 1px solid var(--line); border-radius: 10px; text-align: center; }
+  .cam { position: relative; width: 100%; aspect-ratio: 3/4; max-height: 46vh; border-radius: 14px; overflow: hidden; background: #000; margin: 12px 0; }
+  .cam video { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+  .cam canvas { position: absolute; inset: 0; width: 100%; height: 100%; transform: scaleX(-1); }
+  .gauge { position: absolute; right: 10px; top: 10%; bottom: 10%; width: 12px; border-radius: 6px; background: rgba(255,255,255,.18); }
+  .gauge .fill { position: absolute; left: 0; right: 0; top: 0; border-radius: 6px; background: var(--accent); }
+  .gauge .mark { position: absolute; left: -4px; right: -4px; height: 2px; background: #fff; opacity: .7; }
+  .status { position: absolute; left: 10px; top: 10px; padding: 4px 10px; border-radius: 20px; background: rgba(0,0,0,.6); font-size: 14px; }
+  .big { font-size: 96px; font-weight: 800; text-align: center; line-height: 1; letter-spacing: -0.04em; margin: 6px 0 0; font-variant-numeric: tabular-nums; }
+  .of { text-align: center; color: var(--muted); margin-bottom: 6px; }
+  .info { text-align: center; padding: 10px 12px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line); font-size: 15px; }
+  .info.warn { border-color: var(--bad); color: #ffd5d2; }
+  .hold { display: block; width: 100%; padding: 22px; margin: 12px 0; border-radius: 16px; border: 2px solid var(--accent);
+    background: transparent; color: var(--accent); font: 700 18px/1 inherit; font-family: inherit;
+    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: none; }
+  .hold.down { background: var(--accent); color: #111; }
+  .overlay { position: fixed; inset: 0; z-index: 10; display: none; align-items: center; justify-content: center; flex-direction: column;
+    background: rgba(13,15,18,.96); padding: 24px; text-align: center; }
+  .overlay.on { display: flex; }
+  .overlay .btn { max-width: 360px; }
+  .ok { color: var(--good); }
+  .err { color: var(--bad); }
+  .steps { padding-left: 20px; } .steps li { margin: 6px 0; }
+</style>
+</head>
+<body>
+
+<!-- HOME -->
+<section class="view" id="v-home">
+  <h1>Push-up Alarm</h1>
+  <p class="muted">Alarms are set from the Push-up Alarm shortcut on your home screen. This page does the counting.</p>
+  <div class="card">
+    <div id="home-calib"></div>
+    <div id="home-settings" class="muted"></div>
+  </div>
+  <a class="btn" href="?mode=calibrate">Calibrate</a>
+  <a class="btn ghost" href="?mode=settings">Settings</a>
+  <button class="btn ghost" id="home-test">Test run (doesn't touch alarms)</button>
+</section>
+
+<!-- SETTINGS -->
+<section class="view" id="v-settings">
+  <h1>Settings</h1>
+  <div class="card">
+    <label>Push-ups to turn off alarm <input type="number" id="s-reps" min="1" max="200" inputmode="numeric"></label>
+    <label>Seconds without a rep before the sound returns <input type="number" id="s-stall" min="5" max="120" inputmode="numeric"></label>
+  </div>
+  <button class="btn" id="s-save">Save</button>
+  <a class="btn ghost" href="./">Back</a>
+  <p class="muted" style="font-size:14px">Wake time, snoozes and snooze length are set in the Push-up Alarm shortcut.</p>
+</section>
+
+<!-- CALIBRATE -->
+<section class="view" id="v-calib">
+  <h1>Calibrate</h1>
+  <p id="c-msg">Prop the phone up on the floor in front of where your head will be, screen facing you. Tap Start, then get into the top push-up position.</p>
+  <div class="cam" id="c-cam"></div>
+  <p class="big" id="c-big" style="font-size:56px"></p>
+  <button class="btn" id="c-start">Start</button>
+  <button class="btn ghost" id="c-done" style="display:none">I've done 5 push-ups</button>
+  <a class="btn ghost" href="./" id="c-back">Back</a>
+</section>
+
+<!-- ALARM -->
+<section class="view" id="v-alarm">
+  <div class="info" id="a-info"></div>
+  <div class="cam" id="a-cam"></div>
+  <p class="big" id="a-count">0</p>
+  <p class="of" id="a-of"></p>
+  <button class="hold" id="a-hold">Hold to silence while you set up</button>
+</section>
+
+<!-- DONE -->
+<section class="view" id="v-done">
+  <h1 class="ok">Done for today 💪</h1>
+  <p id="d-msg">Turning off the rest of today's alarms…</p>
+  <a class="btn" id="d-finish" href="#">Turn off today's alarms</a>
+  <p class="muted" style="font-size:14px">If Safari asks to open Shortcuts, tap Open. If an alarm still rings later, stop it and tap the button above again.</p>
+</section>
+
+<!-- START OVERLAY (needed so iOS allows sound) -->
+<div class="overlay" id="ov-start">
+  <h1>Time to get up</h1>
+  <p class="muted" id="ov-start-msg">Tap to start the camera.</p>
+  <button class="btn" id="ov-start-btn">Start</button>
+</div>
+
+<div class="overlay" id="ov-err">
+  <h1 class="err">Something went wrong</h1>
+  <p id="ov-err-msg"></p>
+  <button class="btn" onclick="location.reload()">Reload</button>
+</div>
+
+<script type="module">
+const MP_VER = '1.2.3';
+const MP_URL = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VER}`;
+const MODEL = 'https://storage.googleapis.com/mediapipe_models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
+const DONE_SHORTCUT = 'Push-up Done';
+
+// ---------- storage ----------
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('pua_' + k); return v ? JSON.parse(v) : d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem('pua_' + k, JSON.stringify(v)); } catch {} },
+};
+const settings = Object.assign({ reps: 20, stall: 15 }, store.get('settings', {}));
+
+// ---------- helpers ----------
+const $ = id => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+const show = id => { document.querySelectorAll('.view').forEach(v => v.classList.toggle('on', v.id === id)); };
+const fail = msg => { $('ov-err-msg').textContent = msg; $('ov-err').classList.add('on'); };
+const fmtTime = d => d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const median = a => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : NaN; };
+
+// ---------- sound (Web Audio beeps) ----------
+const sound = {
+  ctx: null, gain: null, timer: null, playing: false,
+  unlock() {
+    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {}
+    if (!this.ctx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      this.ctx = new AC();
+      this.gain = this.ctx.createGain(); this.gain.gain.value = 0.9; this.gain.connect(this.ctx.destination);
+    }
+    this.ctx.resume();
+  },
+  beep(t, f) {
+    const o = this.ctx.createOscillator(), g = this.ctx.createGain();
+    o.type = 'square'; o.frequency.value = f;
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(1, t + 0.01);
+    g.gain.setValueAtTime(1, t + 0.18); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.2);
+    o.connect(g); g.connect(this.gain); o.start(t); o.stop(t + 0.21);
+  },
+  start() {
+    if (this.playing || !this.ctx) return;
+    this.playing = true;
+    const burst = () => { const t = this.ctx.currentTime + 0.02; [0, 0.25, 0.5].forEach((d, i) => this.beep(t + d, i % 2 ? 1046 : 880)); };
+    burst(); this.timer = setInterval(burst, 1000);
+  },
+  stop() { this.playing = false; clearInterval(this.timer); this.timer = null; },
+  ding() { if (!this.ctx) return; const t = this.ctx.currentTime + 0.01; this.beep(t, 1568); },
+};
+
+// ---------- wake lock ----------
+let wakeLock = null;
+async function keepAwake() { try { wakeLock = await navigator.wakeLock?.request('screen'); } catch {} }
+
+// ---------- camera + pose ----------
+let landmarker = null;
+async function loadPose() {
+  if (landmarker) return landmarker;
+  const { PoseLandmarker, FilesetResolver } = await import(`${MP_URL}/vision_bundle.mjs`);
+  const fileset = await FilesetResolver.forVisionTasks(`${MP_URL}/wasm`);
+  const opts = d => ({ baseOptions: { modelAssetPath: MODEL, delegate: d }, runningMode: 'VIDEO', numPoses: 1 });
+  try { landmarker = await PoseLandmarker.createFromOptions(fileset, opts('GPU')); }
+  catch { landmarker = await PoseLandmarker.createFromOptions(fileset, opts('CPU')); }
+  return landmarker;
+}
+
+class Tracker {
+  constructor(host, onSignal) {
+    this.host = host; this.onSignal = onSignal; this.running = false; this.ema = null; this.lastT = -1;
+    host.innerHTML = `<video playsinline muted autoplay></video><canvas></canvas><div class="status">Loading…</div>
+      <div class="gauge"><div class="fill"></div><div class="mark m1"></div><div class="mark m2"></div></div>`;
+    this.video = host.querySelector('video'); this.canvas = host.querySelector('canvas');
+    this.statusEl = host.querySelector('.status'); this.fill = host.querySelector('.fill');
+    this.gauge = host.querySelector('.gauge'); this.gauge.style.display = 'none';
+  }
+  status(t) { this.statusEl.textContent = t; }
+  async start() {
+    this.status('Starting camera…');
+    this.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }, audio: false });
+    this.video.srcObject = this.stream; await this.video.play();
+    this.status('Loading model…');
+    await loadPose();
+    this.status('Looking for you…');
+    this.running = true; this.loop();
+  }
+  stop() { this.running = false; this.stream?.getTracks().forEach(t => t.stop()); this.stream = null; }
+  loop() {
+    if (!this.running) return;
+    requestAnimationFrame(() => this.loop());
+    const v = this.video;
+    if (v.readyState < 2 || v.currentTime === this.lastT) return;
+    this.lastT = v.currentTime;
+    let res; try { res = landmarker.detectForVideo(v, performance.now()); } catch { return; }
+    const lm = res?.landmarks?.[0];
+    const c = this.canvas, w = c.width = c.clientWidth, h = c.height = c.clientHeight, g = c.getContext('2d');
+    g.clearRect(0, 0, w, h);
+    if (!lm) { this.status('Can\'t see you'); this.onSignal(null); return; }
+    // nose (0) and shoulders (11, 12): average vertical position
+    const pts = [0, 11, 12].map(i => lm[i]).filter(p => p && (p.visibility ?? 1) > 0.5);
+    if (!pts.length) { this.status('Can\'t see your head and shoulders'); this.onSignal(null); return; }
+    const y = pts.reduce((s, p) => s + p.y, 0) / pts.length;
+    this.ema = this.ema == null ? y : this.ema * 0.6 + y * 0.4;
+    g.fillStyle = '#ffb020';
+    // map normalized coords to object-fit:cover box
+    const vw = v.videoWidth, vh = v.videoHeight, sc = Math.max(w / vw, h / vh), ox = (w - vw * sc) / 2, oy = (h - vh * sc) / 2;
+    pts.forEach(p => { g.beginPath(); g.arc(ox + p.x * vw * sc, oy + p.y * vh * sc, 7, 0, 7); g.fill(); });
+    this.status('Tracking');
+    this.onSignal(this.ema);
+  }
+  setGauge(depth) { // depth 0 = top, 1 = bottom
+    this.gauge.style.display = 'block';
+    this.fill.style.height = `${Math.max(0, Math.min(1, depth)) * 100}%`;
+    this.host.querySelector('.m1').style.top = '30%';
+    this.host.querySelector('.m2').style.top = '70%';
+  }
+}
+
+// Rep counter: depth = (signal - top) / (bottom - top). Must pass 70% depth, then return above 30%.
+class Counter {
+  constructor(calib) { this.top = calib.top; this.bottom = calib.bottom; this.down = false; }
+  depth(s) { return (s - this.top) / (this.bottom - this.top); }
+  feed(s) { // returns 'rep' | 'down' | null
+    const d = this.depth(s);
+    if (!this.down && d > 0.7) { this.down = true; return 'down'; }
+    if (this.down && d < 0.3) { this.down = false; return 'rep'; }
+    return null;
+  }
+}
+
+// ---------- HOME ----------
+function home() {
+  show('v-home');
+  const c = store.get('calib');
+  $('home-calib').innerHTML = c ? `<span class="ok">✓ Calibrated</span> <span class="muted">${new Date(c.at).toLocaleDateString()}</span>`
+                               : `<span class="err">Not calibrated yet.</span> Do this first.`;
+  $('home-settings').textContent = `${settings.reps} push-ups · sound returns after ${settings.stall}s without a rep`;
+  $('home-test').onclick = () => { location.href = `?mode=alarm&s=test-${Date.now()}`; };
+}
+
+// ---------- SETTINGS ----------
+function settingsView() {
+  show('v-settings');
+  $('s-reps').value = settings.reps; $('s-stall').value = settings.stall;
+  $('s-save').onclick = () => {
+    const r = Math.round(+$('s-reps').value), st = Math.round(+$('s-stall').value);
+    if (!(r >= 1 && r <= 200) || !(st >= 5 && st <= 120)) { alert('Push-ups: 1–200. Seconds: 5–120.'); return; }
+    store.set('settings', { reps: r, stall: st }); location.href = './';
+  };
+}
+
+// ---------- CALIBRATE ----------
+function calibrate() {
+  show('v-calib');
+  const tr = new Tracker($('c-cam'), s => sig = s);
+  let sig = null;
+  $('c-start').onclick = async () => {
+    $('c-start').style.display = 'none'; $('c-back').style.display = 'none';
+    try { await tr.start(); } catch (e) { fail('Camera or model failed to start: ' + e.message + '. Allow camera access for this site in Safari (aA → Website Settings).'); return; }
+    sound.unlock(); keepAwake();
+    // Phase 1: hold the top position
+    $('c-msg').textContent = 'Get into the top push-up position, facing the phone. Hold still.';
+    const topSamples = []; let stillFor = 0;
+    await new Promise(res => {
+      const iv = setInterval(() => {
+        if (sig == null) { stillFor = 0; topSamples.length = 0; $('c-big').textContent = ''; return; }
+        topSamples.push(sig); stillFor += 100;
+        const left = Math.ceil((4000 - stillFor) / 1000);
+        $('c-big').textContent = left > 3 ? 'Hold…' : left;
+        if (stillFor >= 4000) { clearInterval(iv); res(); }
+      }, 100);
+    });
+    const top = median(topSamples.slice(-25));
+    sound.ding();
+    // Phase 2: do 5 push-ups
+    $('c-msg').textContent = 'Now do 5 slow, full push-ups. Tap the button when done.';
+    $('c-big').textContent = 'Go';
+    $('c-done').style.display = 'block';
+    const samples = []; let elapsed = 0;
+    await new Promise(res => {
+      const iv = setInterval(() => {
+        if (sig != null) samples.push(sig);
+        elapsed += 100;
+        $('c-big').textContent = Math.max(0, 25 - Math.floor(elapsed / 1000)) + 's';
+        if (elapsed >= 25000) { clearInterval(iv); res(); }
+      }, 100);
+      $('c-done').onclick = () => { clearInterval(iv); res(); };
+    });
+    $('c-done').style.display = 'none';
+    tr.stop();
+    // Bottom = the 90th-percentile deviation from top, keeping its direction
+    const devs = samples.map(s => s - top).sort((a, b) => Math.abs(a) - Math.abs(b));
+    const bottomDev = devs.length ? devs[Math.floor(devs.length * 0.9)] : 0;
+    const calib = { top, bottom: top + bottomDev, at: Date.now() };
+    let reps = 0; const ctr = new Counter(calib); samples.forEach(s => { if (ctr.feed(s) === 'rep') reps++; });
+    $('c-back').style.display = 'block';
+    $('c-start').style.display = 'block'; $('c-start').textContent = 'Try again';
+    $('c-start').onclick = () => location.reload();
+    if (Math.abs(bottomDev) < 0.04 || samples.length < 30) {
+      $('c-big').textContent = '';
+      $('c-msg').innerHTML = '<span class="err">Not enough movement detected.</span> Make sure your head and shoulders stay in frame and go all the way down.';
+      return;
+    }
+    if (reps < 3) {
+      $('c-big').textContent = '';
+      $('c-msg').innerHTML = `<span class="err">Only counted ${reps} of 5.</span> Try slower, fuller push-ups, or move the phone so your head and shoulders stay in frame.`;
+      return;
+    }
+    store.set('calib', calib);
+    $('c-big').textContent = '✓';
+    $('c-msg').innerHTML = `<span class="ok">Calibrated.</span> Counted ${reps} push-ups. Keep the phone in this spot from now on.`;
+  };
+}
+
+// ---------- ALARM ----------
+function alarmInfo() {
+  // Schedule passed by the shortcut: w=HH:MM wake, n=snoozes, l=snooze minutes, s=YYYY-MM-DD
+  const w = params.get('w'), n = +params.get('n'), l = +params.get('l'), s = params.get('s');
+  if (!w || !/^\d{4}-\d{2}-\d{2}$/.test(s || '')) return null;
+  const [hh, mm] = w.split(':').map(Number);
+  const base = new Date(s + 'T00:00:00'); base.setHours(hh, mm, 0, 0);
+  const now = new Date(), snoozeTimes = [];
+  for (let i = 1; i <= n; i++) snoozeTimes.push(new Date(base.getTime() + i * l * 60000));
+  const upcoming = snoozeTimes.filter(t => t > now);
+  if (upcoming.length) return { text: `${upcoming.length} snooze${upcoming.length > 1 ? 's' : ''} left · next alarm at ${fmtTime(upcoming[0])}`, warn: false };
+  return { text: 'No snoozes left. An alarm rings every minute until you finish.', warn: true };
+}
+
+function alarm() {
+  const sid = params.get('s') || 'manual';
+  const test = sid.startsWith('test');
+  let sess = store.get('session');
+  if (!sess || sess.id !== sid) { sess = { id: sid, reps: 0, done: false }; store.set('session', sess); }
+  if (sess.done) return done(test, true);
+
+  const calib = store.get('calib');
+  show('v-alarm');
+  const info = test ? { text: 'Test run. No alarms will change.', warn: false } : (alarmInfo() || { text: 'Do your push-ups to turn off the alarms.', warn: false });
+  $('a-info').textContent = info.text; $('a-info').classList.toggle('warn', info.warn);
+  $('a-of').textContent = `of ${settings.reps} push-ups`;
+  $('a-count').textContent = sess.reps;
+
+  if (!calib) { fail('This phone isn\'t calibrated yet. Go to the home page and calibrate, then stop the next alarm to come back here.'); return; }
+
+  const ctr = new Counter(calib);
+  let holding = false, lastActivity = 0, started = false, finished = false;
+  const tr = new Tracker($('a-cam'), s => {
+    if (s == null || finished) return;
+    tr.setGauge(ctr.depth(s));
+    const ev = ctr.feed(s);
+    if (ev) lastActivity = Date.now();
+    if (ev === 'rep') {
+      sess.reps++; store.set('session', sess);
+      $('a-count').textContent = sess.reps; sound.ding();
+      if (sess.reps >= settings.reps) finish();
+    }
+  });
+
+  // Sound rule: plays unless you're holding the button or have been active within the stall window.
+  const tick = setInterval(() => {
+    if (!started || finished) return;
+    const active = sess.reps > 0 || ctr.down ? Date.now() - lastActivity < settings.stall * 1000 : false;
+    (holding || active) ? sound.stop() : sound.start();
+  }, 250);
+
+  const hold = $('a-hold');
+  const setHold = v => { holding = v; hold.classList.toggle('down', v); hold.textContent = v ? 'Silenced. Release to resume' : 'Hold to silence while you set up'; if (v) sound.stop(); };
+  hold.addEventListener('pointerdown', e => { e.preventDefault(); setHold(true); });
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach(t => hold.addEventListener(t, () => setHold(false)));
+  hold.addEventListener('contextmenu', e => e.preventDefault());
+
+  function finish() {
+    finished = true; sess.done = true; store.set('session', sess);
+    clearInterval(tick); sound.stop(); tr.stop();
+    done(test, false);
+  }
+
+  const startAll = async () => {
+    $('ov-start').classList.remove('on');
+    sound.unlock(); keepAwake();
+    try { await tr.start(); } catch (e) { fail('Camera or model failed to start: ' + e.message + '. Allow camera access for this site in Safari (aA → Website Settings), then stop the next alarm.'); return; }
+    lastActivity = Date.now(); started = true;
+  };
+  $('ov-start-msg').textContent = sess.reps ? `Resuming at ${sess.reps} of ${settings.reps}. Tap to start the camera.` : 'Tap to start the camera.';
+  $('ov-start').classList.add('on');
+  $('ov-start-btn').onclick = startAll;
+
+  // Leaving the page (another alarm, app switch, lock) pauses everything; coming back needs a tap.
+  document.addEventListener('visibilitychange', () => {
+    if (finished) return;
+    if (document.hidden) { sound.stop(); tr.stop(); started = false; }
+    else { $('ov-start-msg').textContent = `Resuming at ${sess.reps} of ${settings.reps}. Tap to restart the camera.`; $('ov-start').classList.add('on'); }
+  });
+}
+
+// ---------- DONE ----------
+function done(test, already) {
+  show('v-done');
+  const url = `shortcuts://run-shortcut?name=${encodeURIComponent(DONE_SHORTCUT)}&input=text&text=${encodeURIComponent(params.get('s') || '')}`;
+  if (test) {
+    $('d-msg').textContent = 'Test complete. Counting works. No alarms were changed.';
+    $('d-finish').textContent = 'Back home'; $('d-finish').href = './';
+    return;
+  }
+  $('d-finish').href = url;
+  $('d-msg').textContent = already ? 'You already finished. If an alarm is still going off, tap below.' : 'Turning off the rest of today\'s alarms…';
+  if (!already) setTimeout(() => { location.href = url; }, 800);
+}
+
+// ---------- route ----------
+if (!navigator.mediaDevices?.getUserMedia) fail('This browser can\'t use the camera. Open the page in Safari.');
+const mode = params.get('mode');
+({ settings: settingsView, calibrate, alarm }[mode] || home)();
+</script>
+</body>
+</html>
